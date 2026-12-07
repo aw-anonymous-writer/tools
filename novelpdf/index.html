@@ -9,13 +9,14 @@
         h1 { text-align: center; color: #1a5276; }
         .section { background: white; padding: 20px; margin: 15px 0; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.1); }
         label { display: block; margin: 10px 0 5px; font-weight: bold; }
-        input[type="text"], textarea { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 16px; box-sizing: border-box; }
+        input[type="text"], input[type="number"], textarea { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 16px; box-sizing: border-box; }
         textarea { height: 80px; }
         .chapter-body { height: 150px; }
         button { padding: 8px 16px; margin: 5px; background: #3498db; color: white; border: none; border-radius: 4px; cursor: pointer; }
         button:hover { background: #2980b9; }
         button.remove { background: #e74c3c; }
-        .item { border: 1px solid #ddd; padding: 10px; margin: 10px 0; border-radius: 4px; background: #fafafa; }
+        .item { border: 1px solid #ddd; padding: 10px; margin: 10px 0; border-radius: 4px; background: #fafafa; cursor: move; }
+        .item.dragging { opacity: 0.5; }
         #status { margin: 10px 0; color: #27ae60; font-weight: bold; }
         a.back { display: block; text-align: center; margin-bottom: 20px; }
     </style>
@@ -37,16 +38,25 @@
         <input type="text" id="author" placeholder="作者名">
         <label>あらすじ (300文字まで)</label>
         <textarea id="synopsis" maxlength="300" placeholder="あらすじ"></textarea>
+        <label>文字サイズ (pt)</label>
+        <input type="number" id="fontSize" value="12" min="8" max="24" step="0.5">
         <label><input type="checkbox" id="includeToc" checked> 目次を含める</label>
         <label><input type="checkbox" id="reversePages" checked> ページ逆設定 (デフォルトオン)</label>
+        <label><input type="checkbox" id="showPageNumbers" checked> ページ番号を表示</label>
         <label>
-            <input type="radio" name="titleOrientation" value="horizontal" checked> タイトルページ横書き
+            書き方:
+            <input type="radio" name="writingMode" value="vertical" checked> 縦書き（小説向け）
+            <input type="radio" name="writingMode" value="horizontal"> 横書き
+        </label>
+        <label>
+            タイトルページ:
+            <input type="radio" name="titleOrientation" value="horizontal" checked> 横書き
             <input type="radio" name="titleOrientation" value="vertical"> 縦書き
         </label>
     </div>
 
     <div class="section">
-        <h2>構成（大見出し・小見出し・各話を自由に追加）</h2>
+        <h2>構成（大見出し・小見出し・各話を自由に追加・ドラッグで並べ替え）</h2>
         <div>
             <button onclick="addItem('major')">大見出しを追加</button>
             <button onclick="addItem('minor')">小見出しを追加</button>
@@ -69,6 +79,7 @@
             const div = document.createElement('div');
             div.className = 'item';
             div.dataset.type = type;
+            div.draggable = true;
             let html = '';
             if (type === 'major') {
                 html = `<strong>大見出し</strong><br><input type="text" placeholder="大見出しテキスト" class="major-text"><button class="remove" onclick="this.parentElement.remove()">削除</button>`;
@@ -77,11 +88,42 @@
             } else {
                 html = `<strong>各話</strong><br>
                     <input type="text" placeholder="話のタイトル" class="chapter-title"><br>
-                    <textarea class="chapter-body" placeholder="本文（――、カクヨム記法：漢字《るび》 ｜親文字《るび》 《《傍点》》 使用可）"></textarea>
+                    <textarea class="chapter-body" placeholder="本文（――、カクヨム記法対応）"></textarea>
                     <button class="remove" onclick="this.parentElement.remove()">削除</button>`;
             }
             div.innerHTML = html;
             structureDiv.appendChild(div);
+            setupDrag(div);
+        }
+
+        function setupDrag(item) {
+            item.addEventListener('dragstart', () => item.classList.add('dragging'));
+            item.addEventListener('dragend', () => item.classList.remove('dragging'));
+        }
+
+        structureDiv.addEventListener('dragover', e => {
+            e.preventDefault();
+            const dragging = document.querySelector('.dragging');
+            if (!dragging) return;
+            const afterElement = getDragAfterElement(structureDiv, e.clientY);
+            if (afterElement == null) {
+                structureDiv.appendChild(dragging);
+            } else {
+                structureDiv.insertBefore(dragging, afterElement);
+            }
+        });
+
+        function getDragAfterElement(container, y) {
+            const draggableElements = [...container.querySelectorAll('.item:not(.dragging)')];
+            return draggableElements.reduce((closest, child) => {
+                const box = child.getBoundingClientRect();
+                const offset = y - box.top - box.height / 2;
+                if (offset < 0 && offset > closest.offset) {
+                    return { offset: offset, element: child };
+                } else {
+                    return closest;
+                }
+            }, { offset: Number.NEGATIVE_INFINITY }).element;
         }
 
         addItem('major');
@@ -90,27 +132,36 @@
 
         function processKakuyomu(text) {
             if (!text) return text;
-            // 傍点 《《text》》 → 【text】
             text = text.replace(/《《([^》]+)》》/g, '【$1】');
-            // ｜base《ruby》 や |base《ruby》 → base（ruby）
             text = text.replace(/[｜|]([^《]+)《([^》]+)》/g, '$1（$2）');
-            // 漢字等《ruby》 → base（ruby）
             text = text.replace(/([^　、。！？「」『』（）【】…―｜|《》\s]+)《([^》]+)》/g, '$1（$2）');
             return text;
         }
 
-        function wrapText(text, maxChars = 40) {
-            const lines = [];
-            const paragraphs = text.split('\n');
-            for (const para of paragraphs) {
-                if (!para.trim()) { lines.push(''); continue; }
-                let remaining = para;
-                while (remaining.length > 0) {
-                    lines.push(remaining.substring(0, maxChars));
-                    remaining = remaining.substring(maxChars);
+        function drawVerticalText(page, text, startX, startY, fontSize, maxHeight, font, color) {
+            if (!text) return { usedHeight: 0, nextX: startX };
+            const lineHeight = fontSize * 1.5;
+            const chars = Array.from(text);
+            let x = startX;
+            let y = startY;
+            let colHeight = 0;
+            for (const ch of chars) {
+                if (ch === '\n') {
+                    x -= lineHeight * 1.2;
+                    y = startY;
+                    colHeight = 0;
+                    continue;
                 }
+                if (colHeight + lineHeight > maxHeight) {
+                    x -= lineHeight * 1.2;
+                    y = startY;
+                    colHeight = 0;
+                }
+                page.drawText(ch, { x, y, size: fontSize, font, color });
+                y -= lineHeight;
+                colHeight += lineHeight;
             }
-            return lines;
+            return { usedHeight: colHeight, nextX: x - lineHeight * 1.2 };
         }
 
         async function generatePDF() {
@@ -138,6 +189,9 @@
                 const pageWidth = 595.28;
                 const pageHeight = 841.89;
                 const margin = 50;
+                const fontSize = parseFloat(document.getElementById('fontSize').value) || 12;
+                const writingMode = document.querySelector('input[name="writingMode"]:checked').value;
+                const showPageNumbers = document.getElementById('showPageNumbers').checked;
 
                 const title = processKakuyomu(document.getElementById('title').value || '無題');
                 const subtitle = processKakuyomu(document.getElementById('subtitle').value || '');
@@ -164,7 +218,19 @@
 
                 function addPage() {
                     currentPageNum++;
-                    return pdfDoc.addPage([pageWidth, pageHeight]);
+                    const p = pdfDoc.addPage([pageWidth, pageHeight]);
+                    if (showPageNumbers) {
+                        const numText = String(currentPageNum);
+                        const numWidth = font.widthOfTextAtSize(numText, 9);
+                        p.drawText(numText, {
+                            x: (pageWidth - numWidth) / 2,
+                            y: 30,
+                            size: 9,
+                            font,
+                            color: rgb(0.3, 0.3, 0.3)
+                        });
+                    }
+                    return p;
                 }
 
                 function drawText(page, text, x, y, size, fontToUse = font) {
@@ -174,10 +240,10 @@
 
                 // Title page
                 let page = addPage();
-                if (titleVertical) {
-                    drawText(page, title, margin, pageHeight / 2, 32, boldFont);
-                    if (subtitle) drawText(page, subtitle, margin, pageHeight / 2 - 40, 16);
-                    if (author) drawText(page, author, margin, 100, 14);
+                if (titleVertical || writingMode === 'vertical') {
+                    drawVerticalText(page, title, pageWidth - margin - 40, pageHeight - margin - 100, 32, 300, boldFont, rgb(0,0,0));
+                    if (subtitle) drawVerticalText(page, subtitle, pageWidth - margin - 100, pageHeight - margin - 100, 16, 200, font, rgb(0,0,0));
+                    if (author) drawVerticalText(page, author, margin + 40, margin + 100, 14, 200, font, rgb(0,0,0));
                 } else {
                     drawText(page, title, margin, pageHeight / 2 + 40, 32, boldFont);
                     if (subtitle) drawText(page, subtitle, margin, pageHeight / 2, 18);
@@ -185,7 +251,7 @@
                 }
                 tocEntries.push({ title: '表紙', page: currentPageNum });
 
-                // TOC placeholder
+                // TOC
                 let tocPage = null;
                 if (includeToc) {
                     tocPage = addPage();
@@ -193,7 +259,7 @@
                     tocEntries.push({ title: '目次', page: currentPageNum });
                 }
 
-                // Initial headings
+                // Structure page
                 if (allHeadings.length > 0) {
                     page = addPage();
                     drawText(page, '構成', margin, pageHeight - margin - 20, 22, boldFont);
@@ -206,54 +272,48 @@
                     }
                 }
 
-                // Process chapters and insert headings after minors
+                // Chapters
                 for (let i = 0; i < items.length; i++) {
                     const item = items[i];
                     if (item.type === 'chapter') {
                         page = addPage();
                         tocEntries.push({ title: item.title, page: currentPageNum });
-                        drawText(page, item.title, margin, pageHeight - margin - 40, 20, boldFont);
-
-                        const lines = wrapText(item.body, 38);
-                        let y = pageHeight - margin - 100;
-                        for (const line of lines) {
-                            if (y < margin + 20) {
-                                page = addPage();
-                                y = pageHeight - margin - 40;
-                            }
-                            drawText(page, line, margin, y, 12);
-                            y -= 18;
-                        }
-                    }
-
-                    if (item.type === 'minor' || (i > 0 && items[i - 1]?.type === 'chapter' && (i === items.length - 1 || items[i]?.type !== 'chapter'))) {
-                        if (allHeadings.length > 0) {
-                            page = addPage();
-                            drawText(page, '構成', margin, pageHeight - margin - 20, 22, boldFont);
-                            let y = pageHeight - margin - 60;
-                            for (const h of allHeadings) {
-                                if (y < margin + 20) break;
-                                const prefix = h.type === 'major' ? '■ ' : '　● ';
-                                drawText(page, prefix + h.text, margin, y, h.type === 'major' ? 16 : 14);
-                                y -= 22;
+                        if (writingMode === 'vertical') {
+                            let x = pageWidth - margin - 30;
+                            drawVerticalText(page, item.title, x, pageHeight - margin - 40, 18, 200, boldFont, rgb(0,0,0));
+                            x -= 40;
+                            drawVerticalText(page, item.body, x, pageHeight - margin - 40, fontSize, pageHeight - margin * 2 - 80, font, rgb(0,0,0));
+                        } else {
+                            drawText(page, item.title, margin, pageHeight - margin - 40, 20, boldFont);
+                            const lines = item.body.split('\n');
+                            let y = pageHeight - margin - 100;
+                            for (const line of lines) {
+                                if (y < margin + 20) {
+                                    page = addPage();
+                                    y = pageHeight - margin - 40;
+                                }
+                                drawText(page, line, margin, y, fontSize);
+                                y -= fontSize * 1.5;
                             }
                         }
                     }
                 }
 
-                // Synopsis with odd page blank
+                // Synopsis
                 if (synopsis) {
-                    if (currentPageNum % 2 === 1) {
-                        addPage();
-                    }
+                    if (currentPageNum % 2 === 1) addPage();
                     page = addPage();
                     drawText(page, 'あらすじ', margin, pageHeight - margin - 20, 22, boldFont);
-                    const synLines = wrapText(synopsis, 40);
-                    let y = pageHeight - margin - 60;
-                    for (const line of synLines) {
-                        if (y < margin + 20) break;
-                        drawText(page, line, margin, y, 12);
-                        y -= 18;
+                    if (writingMode === 'vertical') {
+                        drawVerticalText(page, synopsis, pageWidth - margin - 40, pageHeight - margin - 60, fontSize, pageHeight - margin * 2 - 80, font, rgb(0,0,0));
+                    } else {
+                        const synLines = synopsis.split('\n');
+                        let y = pageHeight - margin - 60;
+                        for (const line of synLines) {
+                            if (y < margin + 20) break;
+                            drawText(page, line, margin, y, fontSize);
+                            y -= fontSize * 1.5;
+                        }
                     }
                 }
 
@@ -271,8 +331,8 @@
                 if (reversePages) {
                     finalDoc = await PDFDocument.create();
                     finalDoc.registerFontkit(fontkit);
-                    const pages = pdfDoc.getPages();
-                    for (let i = pages.length - 1; i >= 0; i--) {
+                    const srcPages = pdfDoc.getPages();
+                    for (let i = srcPages.length - 1; i >= 0; i--) {
                         const [copied] = await finalDoc.copyPages(pdfDoc, [i]);
                         finalDoc.addPage(copied);
                     }
@@ -286,7 +346,7 @@
                 a.download = (title || 'novel') + '.pdf';
                 a.click();
                 URL.revokeObjectURL(url);
-                status.textContent = 'PDF生成完了！カクヨム記法（ルビ・傍点）も変換して表示します。';
+                status.textContent = 'PDF生成完了！縦書き・ページ番号・文字サイズ・ドラッグ並べ替えに対応しました。';
             } catch (err) {
                 console.error(err);
                 status.textContent = 'エラーが発生しました: ' + err.message;
