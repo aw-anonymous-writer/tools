@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>多機能文字数チェック</title>
+    <style>
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #f9f9f9;
+        }
+        h1 { text-align: center; }
+        textarea {
+            width: 100%;
+            height: 300px;
+            font-size: 16px;
+            padding: 10px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            resize: vertical;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-top: 20px;
+        }
+        .stat {
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            text-align: center;
+        }
+        .stat h3 { margin: 0 0 10px; color: #555; font-size: 0.9em; }
+        .stat .value { font-size: 2em; font-weight: bold; color: #2980b9; }
+        .options { margin: 15px 0; }
+        label { margin-right: 15px; }
+        a.back { display: block; margin-top: 20px; text-align: center; }
+    </style>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <h1>多機能文字数チェック</h1>
+    <a href="../index.html" class="back">← ツール一覧へ戻る</a>
+    <textarea id="text" placeholder="ここにテキストを入力または貼り付けてください..."></textarea>
+    <div class="options">
+        <label><input type="checkbox" id="excludeSpaces" checked> 空白を除外</label>
+        <label><input type="checkbox" id="excludeNewlines"> 改行を除外</label>
+        <label><input type="checkbox" id="excludePunct"> 句読点を除外</label>
+    </div>
+    <div class="stats" id="stats">
+        <!-- stats will be filled by JS -->
+    </div>
+    <script>
+        const textarea = document.getElementById('text');
+        const statsDiv = document.getElementById('stats');
+        const excludeSpaces = document.getElementById('excludeSpaces');
+        const excludeNewlines = document.getElementById('excludeNewlines');
+        const excludePunct = document.getElementById('excludePunct');
+
+        function count() {
+            let text = textarea.value;
+            const original = text;
+
+            if (excludeNewlines.checked) text = text.replace(/\n/g, '');
+            if (excludeSpaces.checked) text = text.replace(/\s/g, '');
+            if (excludePunct.checked) text = text.replace(/[。、！？「」『』（）【】…・]/g, '');
+
+            const totalChars = original.length;
+            const filteredChars = text.length;
+            const lines = original.split('\n').length;
+            const paragraphs = original.split(/\n\s*\n/).filter(p => p.trim()).length;
+            const words = original.trim() ? original.trim().split(/\s+/).length : 0;
+            const fullWidth = (original.match(/[^\x01-\x7E]/g) || []).length;
+            const halfWidth = original.length - fullWidth;
+            const noSpace = original.replace(/\s/g, '').length;
+
+            statsDiv.innerHTML = `
+                <div class="stat"><h3>総文字数</h3><div class="value">${totalChars}</div></div>
+                <div class="stat"><h3>空白除外</h3><div class="value">${noSpace}</div></div>
+                <div class="stat"><h3>フィルター後</h3><div class="value">${filteredChars}</div></div>
+                <div class="stat"><h3>行数</h3><div class="value">${lines}</div></div>
+                <div class="stat"><h3>段落数</h3><div class="value">${paragraphs}</div></div>
+                <div class="stat"><h3>単語数(空白区切り)</h3><div class="value">${words}</div></div>
+                <div class="stat"><h3>全角文字</h3><div class="value">${fullWidth}</div></div>
+                <div class="stat"><h3>半角文字</h3><div class="value">${halfWidth}</div></div>
+            `;
+        }
+
+        textarea.addEventListener('input', count);
+        [excludeSpaces, excludeNewlines, excludePunct].forEach(el => el.addEventListener('change', count));
+        count();
+    </script>
+</body>
+</html>
