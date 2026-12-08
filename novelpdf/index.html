@@ -20,7 +20,7 @@
         #status { margin: 10px 0; color: #27ae60; font-weight: bold; }
         a.back { display: block; text-align: center; margin-bottom: 20px; }
     </style>
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&family=Noto+Serif+JP:wght@400;700&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
     <script src="https://unpkg.com/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js"></script>
 </head>
@@ -39,7 +39,10 @@
         <label>あらすじ (300文字まで)</label>
         <textarea id="synopsis" maxlength="300" placeholder="あらすじ"></textarea>
         <label>文字サイズ (pt)</label>
-        <input type="number" id="fontSize" value="12" min="8" max="24" step="0.5">
+        <input type="number" id="fontSize" value="11" min="8" max="24" step="0.5">
+        <label>フォント</label>
+        <label><input type="radio" name="fontFamily" value="gothic" checked> ゴシック（Noto Sans JP）</label>
+        <label><input type="radio" name="fontFamily" value="mincho"> 明朝（Noto Serif JP）</label>
         <label><input type="checkbox" id="includeToc" checked> 目次を含める</label>
         <label><input type="checkbox" id="reversePages" checked> ページ逆設定 (デフォルトオン)</label>
         <label><input type="checkbox" id="showPageNumbers" checked> ページ番号を表示</label>
@@ -138,30 +141,55 @@
             return text;
         }
 
-        function drawVerticalText(page, text, startX, startY, fontSize, maxHeight, font, color) {
-            if (!text) return { usedHeight: 0, nextX: startX };
-            const lineHeight = fontSize * 1.5;
-            const chars = Array.from(text);
+        function drawVerticalText(page, text, startX, startY, fontSize, maxHeight, maxWidth, font, color, pdfDoc, pageWidth, pageHeight, margin, showPageNumbers, fontForNum) {
+            if (!text) return page;
+            const charAdvance = fontSize * 1.12;
+            const colAdvance = fontSize * 1.25;
+            const chars = Array.from(text.replace(/\r/g, ''));
             let x = startX;
             let y = startY;
             let colHeight = 0;
+            let currentPage = page;
+
+            function newPageIfNeeded() {
+                if (x < margin + 30) {
+                    currentPage = pdfDoc.addPage([pageWidth, pageHeight]);
+                    if (showPageNumbers) {
+                        const numText = String(pdfDoc.getPageCount());
+                        const numWidth = fontForNum.widthOfTextAtSize(numText, 9);
+                        currentPage.drawText(numText, {
+                            x: (pageWidth - numWidth) / 2,
+                            y: 28,
+                            size: 9,
+                            font: fontForNum,
+                            color: rgb(0.3, 0.3, 0.3)
+                        });
+                    }
+                    x = pageWidth - margin - 30;
+                    y = pageHeight - margin - 40;
+                    colHeight = 0;
+                }
+            }
+
             for (const ch of chars) {
                 if (ch === '\n') {
-                    x -= lineHeight * 1.2;
+                    x -= colAdvance;
                     y = startY;
                     colHeight = 0;
+                    newPageIfNeeded();
                     continue;
                 }
-                if (colHeight + lineHeight > maxHeight) {
-                    x -= lineHeight * 1.2;
+                if (colHeight + charAdvance > maxHeight) {
+                    x -= colAdvance;
                     y = startY;
                     colHeight = 0;
+                    newPageIfNeeded();
                 }
-                page.drawText(ch, { x, y, size: fontSize, font, color });
-                y -= lineHeight;
-                colHeight += lineHeight;
+                currentPage.drawText(ch, { x, y, size: fontSize, font, color });
+                y -= charAdvance;
+                colHeight += charAdvance;
             }
-            return { usedHeight: colHeight, nextX: x - lineHeight * 1.2 };
+            return currentPage;
         }
 
         async function generatePDF() {
@@ -175,21 +203,29 @@
                 const pdfDoc = await PDFDocument.create();
                 pdfDoc.registerFontkit(fontkit);
 
-                const fontUrl = 'https://cdn.jsdelivr.net/npm/@reogrid/font-jp@2.0.0/NotoSansJP-Regular.ttf';
+                const fontFamily = document.querySelector('input[name="fontFamily"]:checked').value;
+                let fontUrl, boldUrl;
+                if (fontFamily === 'mincho') {
+                    fontUrl = 'https://github.com/notofonts/noto-cjk/raw/main/Serif/SubsetOTF/JP/NotoSerifJP-Regular.otf';
+                    boldUrl = 'https://github.com/notofonts/noto-cjk/raw/main/Serif/SubsetOTF/JP/NotoSerifJP-Bold.otf';
+                } else {
+                    fontUrl = 'https://cdn.jsdelivr.net/npm/@reogrid/font-jp@2.0.0/NotoSansJP-Regular.ttf';
+                    boldUrl = 'https://cdn.jsdelivr.net/npm/@reogrid/font-jp@2.0.0/NotoSansJP-Bold.ttf';
+                }
+
                 const fontBytes = await fetch(fontUrl).then(r => r.arrayBuffer());
                 const font = await pdfDoc.embedFont(fontBytes, { subset: true });
 
                 let boldFont = font;
                 try {
-                    const boldUrl = 'https://cdn.jsdelivr.net/npm/@reogrid/font-jp@2.0.0/NotoSansJP-Bold.ttf';
                     const boldBytes = await fetch(boldUrl).then(r => r.arrayBuffer());
                     boldFont = await pdfDoc.embedFont(boldBytes, { subset: true });
-                } catch (e) {}
+                } catch (e) { console.warn('Bold font failed, using regular'); }
 
                 const pageWidth = 595.28;
                 const pageHeight = 841.89;
                 const margin = 50;
-                const fontSize = parseFloat(document.getElementById('fontSize').value) || 12;
+                const fontSize = parseFloat(document.getElementById('fontSize').value) || 11;
                 const writingMode = document.querySelector('input[name="writingMode"]:checked').value;
                 const showPageNumbers = document.getElementById('showPageNumbers').checked;
 
@@ -224,7 +260,7 @@
                         const numWidth = font.widthOfTextAtSize(numText, 9);
                         p.drawText(numText, {
                             x: (pageWidth - numWidth) / 2,
-                            y: 30,
+                            y: 28,
                             size: 9,
                             font,
                             color: rgb(0.3, 0.3, 0.3)
@@ -241,9 +277,9 @@
                 // Title page
                 let page = addPage();
                 if (titleVertical || writingMode === 'vertical') {
-                    drawVerticalText(page, title, pageWidth - margin - 40, pageHeight - margin - 100, 32, 300, boldFont, rgb(0,0,0));
-                    if (subtitle) drawVerticalText(page, subtitle, pageWidth - margin - 100, pageHeight - margin - 100, 16, 200, font, rgb(0,0,0));
-                    if (author) drawVerticalText(page, author, margin + 40, margin + 100, 14, 200, font, rgb(0,0,0));
+                    drawVerticalText(page, title, pageWidth - margin - 50, pageHeight - margin - 80, 28, 280, pageWidth, boldFont, rgb(0,0,0), pdfDoc, pageWidth, pageHeight, margin, showPageNumbers, font);
+                    if (subtitle) drawVerticalText(page, subtitle, pageWidth - margin - 110, pageHeight - margin - 80, 15, 200, pageWidth, font, rgb(0,0,0), pdfDoc, pageWidth, pageHeight, margin, showPageNumbers, font);
+                    if (author) drawVerticalText(page, author, margin + 50, margin + 120, 13, 180, pageWidth, font, rgb(0,0,0), pdfDoc, pageWidth, pageHeight, margin, showPageNumbers, font);
                 } else {
                     drawText(page, title, margin, pageHeight / 2 + 40, 32, boldFont);
                     if (subtitle) drawText(page, subtitle, margin, pageHeight / 2, 18);
@@ -279,21 +315,21 @@
                         page = addPage();
                         tocEntries.push({ title: item.title, page: currentPageNum });
                         if (writingMode === 'vertical') {
-                            let x = pageWidth - margin - 30;
-                            drawVerticalText(page, item.title, x, pageHeight - margin - 40, 18, 200, boldFont, rgb(0,0,0));
-                            x -= 40;
-                            drawVerticalText(page, item.body, x, pageHeight - margin - 40, fontSize, pageHeight - margin * 2 - 80, font, rgb(0,0,0));
+                            let x = pageWidth - margin - 40;
+                            page = drawVerticalText(page, item.title, x, pageHeight - margin - 40, fontSize + 4, 180, pageWidth, boldFont, rgb(0,0,0), pdfDoc, pageWidth, pageHeight, margin, showPageNumbers, font);
+                            x -= fontSize * 1.8;
+                            page = drawVerticalText(page, item.body, x, pageHeight - margin - 40, fontSize, pageHeight - margin * 2 - 60, pageWidth, font, rgb(0,0,0), pdfDoc, pageWidth, pageHeight, margin, showPageNumbers, font);
                         } else {
-                            drawText(page, item.title, margin, pageHeight - margin - 40, 20, boldFont);
+                            drawText(page, item.title, margin, pageHeight - margin - 40, fontSize + 6, boldFont);
                             const lines = item.body.split('\n');
-                            let y = pageHeight - margin - 100;
+                            let y = pageHeight - margin - 90;
                             for (const line of lines) {
-                                if (y < margin + 20) {
+                                if (y < margin + 30) {
                                     page = addPage();
                                     y = pageHeight - margin - 40;
                                 }
                                 drawText(page, line, margin, y, fontSize);
-                                y -= fontSize * 1.5;
+                                y -= fontSize * 1.35;
                             }
                         }
                     }
@@ -305,14 +341,14 @@
                     page = addPage();
                     drawText(page, 'あらすじ', margin, pageHeight - margin - 20, 22, boldFont);
                     if (writingMode === 'vertical') {
-                        drawVerticalText(page, synopsis, pageWidth - margin - 40, pageHeight - margin - 60, fontSize, pageHeight - margin * 2 - 80, font, rgb(0,0,0));
+                        drawVerticalText(page, synopsis, pageWidth - margin - 40, pageHeight - margin - 60, fontSize, pageHeight - margin * 2 - 60, pageWidth, font, rgb(0,0,0), pdfDoc, pageWidth, pageHeight, margin, showPageNumbers, font);
                     } else {
                         const synLines = synopsis.split('\n');
                         let y = pageHeight - margin - 60;
                         for (const line of synLines) {
                             if (y < margin + 20) break;
                             drawText(page, line, margin, y, fontSize);
-                            y -= fontSize * 1.5;
+                            y -= fontSize * 1.35;
                         }
                     }
                 }
@@ -322,8 +358,8 @@
                     let y = pageHeight - margin - 60;
                     for (const entry of tocEntries) {
                         if (y < margin + 20) break;
-                        drawText(tocPage, entry.title + ' ...... ' + entry.page, margin, y, 12);
-                        y -= 20;
+                        drawText(tocPage, entry.title + ' ...... ' + entry.page, margin, y, 11);
+                        y -= 18;
                     }
                 }
 
@@ -346,7 +382,7 @@
                 a.download = (title || 'novel') + '.pdf';
                 a.click();
                 URL.revokeObjectURL(url);
-                status.textContent = 'PDF生成完了！縦書き・ページ番号・文字サイズ・ドラッグ並べ替えに対応しました。';
+                status.textContent = 'PDF生成完了！明朝/ゴシック選択・縦書き改善・文字間隔調整済み。';
             } catch (err) {
                 console.error(err);
                 status.textContent = 'エラーが発生しました: ' + err.message;
